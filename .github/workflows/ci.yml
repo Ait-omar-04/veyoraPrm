@@ -49,27 +49,29 @@ jobs:
     needs: build-frontend
 
     services:
-      mysql:
-        image: mysql:8.0
+      postgres:
+        image: postgres:17-alpine
         env:
-          MYSQL_DATABASE: ${{ vars.DB_DATABASE || 'laravel_test' }}
-          MYSQL_ROOT_PASSWORD: ${{ secrets.DB_PASSWORD || 'secret' }}
+          POSTGRES_DB: laravel_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: secret
         ports:
-          - 3306:3306
+          - 5432:5432
         options: >-
-          --health-cmd="mysqladmin ping -h 127.0.0.1 --silent"
+          --health-cmd="pg_isready -U postgres"
           --health-interval=10s
           --health-timeout=5s
           --health-retries=10
 
     env:
-      APP_ENV: ${{ vars.APP_ENV || 'testing' }}
-      DB_CONNECTION: ${{ vars.DB_CONNECTION || 'mysql' }}
-      DB_HOST: ${{ vars.DB_HOST || '127.0.0.1' }}
-      DB_PORT: ${{ vars.DB_PORT || '3306' }}
-      DB_DATABASE: ${{ vars.DB_DATABASE || 'laravel_test' }}
-      DB_USERNAME: ${{ vars.DB_USERNAME || 'root' }}
-      DB_PASSWORD: ${{ secrets.DB_PASSWORD || 'secret' }}
+      APP_ENV: testing
+      DB_CONNECTION: pgsql
+      DB_HOST: 127.0.0.1
+      DB_PORT: 5432
+      DB_DATABASE: laravel_test
+      DB_USERNAME: postgres
+      DB_PASSWORD: secret
+      DB_SSLMODE: prefer
       XDEBUG_MODE: coverage
 
     steps:
@@ -82,11 +84,11 @@ jobs:
           name: frontend-build
           path: public/build/
 
-      - name: Setup PHP 8.4 with MySQL & Xdebug
+      - name: Setup PHP 8.4 with PostgreSQL & Xdebug
         uses: shivammathur/setup-php@v2
         with:
           php-version: '8.4'
-          extensions: mbstring, dom, fileinfo, pdo_mysql
+          extensions: mbstring, dom, fileinfo, pdo_pgsql
           coverage: xdebug
 
       - name: Install Composer dependencies

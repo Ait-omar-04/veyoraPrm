@@ -33,9 +33,10 @@ FROM php:8.4-fpm-alpine AS production
 
 COPY --from=composer /usr/bin/composer /usr/bin/composer
 
-RUN apk add --no-cache nginx supervisor zip unzip curl libzip oniguruma \
-    && apk add --no-cache --virtual .build-deps $PHPIZE_DEPS libzip-dev oniguruma-dev \
-    && docker-php-ext-install pdo_mysql mbstring zip bcmath opcache \
+# pdo_pgsql is required: the production database is Supabase (PostgreSQL).
+RUN apk add --no-cache nginx supervisor zip unzip curl libzip oniguruma libpq \
+    && apk add --no-cache --virtual .build-deps $PHPIZE_DEPS libzip-dev oniguruma-dev postgresql-dev \
+    && docker-php-ext-install pdo_pgsql mbstring zip bcmath opcache \
     && apk del .build-deps
 
 WORKDIR /var/www/html
