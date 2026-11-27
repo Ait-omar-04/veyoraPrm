@@ -1,42 +1,56 @@
-# Node is copied into the PHP image because Vite runs Wayfinder,
-# which executes `php artisan wayfinder:generate`.
 FROM node:22-alpine AS node
+FROM composer:2 AS composer
 
-FROM php:8.4-cli-alpine AS frontend
+# 1. Stage خاص بالـ PHP dependencies و Frontend build
+FROM php:8.4-cli-alpine AS builder
 
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
 RUN ln -sf /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
     && ln -sf /usr/local/lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx
 
-RUN apk add --no-cache libstdc++ oniguruma-dev libzip-dev \
-    && docker-php-ext-install mbstring zip bcmath
+COPY --from=composer /usr/bin/composer /usr/bin/composer
 
-COPY --from=composer:2 /usr/bin/composer /usr/bin/composer
+RUN apk add --no-cache libstdc++ libzip oniguruma \
+    && apk add --no-cache --virtual .build-deps $PHPIZE_DEPS libzip-dev oniguruma-dev \
+    && docker-php-ext-install mbstring zip bcmath \
+    && apk del .build-deps
 
 WORKDIR /app
 
-COPY . .
+COPY composer.json composer.lock ./
+RUN composer install --no-dev --no-interaction --prefer-dist --optimize-autoloader --no-scripts
 
-RUN composer install --no-dev --no-interaction --prefer-dist --optimize-autoloader \
-    && npm ci \
+COPY package.json package-lock.json ./
+RUN npm ci
+
+COPY . .
+RUN composer dump-autoload --optimize \
     && npm run build
 
-FROM php:8.4-fpm-alpine
+# 2. Stage النهائي للـ Production (Nginx + PHP-FPM + Supervisor)
+FROM php:8.4-fpm-alpine AS production
 
-RUN apk add --no-cache nginx supervisor zip unzip curl libzip-dev oniguruma-dev \
-    && docker-php-ext-install pdo_mysql mbstring zip bcmath opcache
+COPY --from=composer /usr/bin/composer /usr/bin/composer
 
-COPY --from=composer:2 /usr/bin/composer /usr/bin/composer
+RUN apk add --no-cache nginx supervisor zip unzip curl libzip oniguruma \
+    && apk add --no-cache --virtual .build-deps $PHPIZE_DEPS libzip-dev oniguruma-dev \
+    && docker-php-ext-install pdo_mysql mbstring zip bcmath opcache \
+    && apk del .build-deps
 
 WORKDIR /var/www/html
 
-COPY . .
-COPY --from=frontend /app/public/build ./public/build
+COPY --chown=www-data:www-data . .
+COPY --from=builder --chown=www-data:www-data /app/vendor ./vendor
+COPY --from=builder --chown=www-data:www-data /app/public/build ./public/build
 
-RUN composer install --no-dev --optimize-autoloader --no-interaction \
-    && chown -R www-data:www-data /var/www/html/storage /var/www/html/bootstrap/cache
+COPY docker/nginx.conf /etc/nginx/http.d/default.conf
+COPY docker/supervisord.conf /etc/supervisord.conf
+
+RUN mkdir -p /run/nginx /var/log/supervisor storage/framework/{sessions,views,cache} storage/logs bootstrap/cache \
+    && chown -R www-data:www-data storage bootstrap/cache \
+    && chmod -R 775 storage bootstrap/cache
 
 EXPOSE 8000
 
-CMD ["php", "artisan", "serve", "--host=0.0.0.0", "--port=8000"]
+CMD ["/usr/bin/supervisord", "-c", "/etc/supervisord.conf"]
