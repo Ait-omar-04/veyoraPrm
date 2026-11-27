@@ -1,6 +1,6 @@
 services:
   app:
-    image: ghcr.io/mohammed-laabidi/movein:latest
+    image: ${DOCKERHUB_USERNAME}/movein:latest
     container_name: movein-app
     restart: unless-stopped
     ports:
