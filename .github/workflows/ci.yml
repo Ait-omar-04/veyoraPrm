@@ -7,7 +7,7 @@ on:
     branches: [ main ]
 
 jobs:
-  # 1. مرحلة بناء واجهة Inertia / Vite
+
   build-frontend:
     name: Build Frontend
     runs-on: ubuntu-latest
@@ -15,9 +15,6 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
-
-      # Wayfinder generates resources/js/{actions,routes} during the Vite build,
-      # so PHP and the Composer dependencies must exist in this job too.
       - name: Setup PHP for Wayfinder
         uses: shivammathur/setup-php@v2
         with:
@@ -46,7 +43,7 @@ jobs:
           path: public/build/
           retention-days: 1
 
-  # 2. مرحلة تشغيل اختبارات Laravel مع قاعدة بيانات MySQL
+
   laravel-tests:
     name: Laravel Tests
     runs-on: ubuntu-latest
@@ -110,7 +107,6 @@ jobs:
           path: coverage.xml
           retention-days: 1
 
-  # 3. مرحلة تحليل جودة الكود عبر SonarQube
   sonarqube-check:
     name: SonarQube Check
     runs-on: ubuntu-latest
@@ -118,7 +114,7 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
           fetch-depth: 0
 
@@ -128,22 +124,14 @@ jobs:
           name: coverage-report
           path: .
 
-      - name: Cache SonarQube scanner
-        uses: actions/cache@v4
+      - name: Cache SonarQube packages
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ~/.sonar/cache
           key: ${{ runner.os }}-sonar
           restore-keys: ${{ runner.os }}-sonar
 
       - name: SonarQube Scan
-        uses: SonarSource/sonarqube-scan-action@v8
+        uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
-          SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
-        with:
-          args: >
-            -Dsonar.projectKey=laravel-inertia-app
-            -Dsonar.sources=app,resources/js,routes
-            -Dsonar.tests=tests
-            -Dsonar.php.coverage.reportPaths=coverage.xml
-            -Dsonar.exclusions=vendor/**,node_modules/**,public/build/**,storage/**
