@@ -1,7 +1,6 @@
 FROM node:22-alpine AS node
 FROM composer:2 AS composer
 
-# 1. Stage خاص بالـ PHP dependencies و Frontend build
 FROM php:8.4-cli-alpine AS builder
 
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
@@ -28,12 +27,10 @@ COPY . .
 RUN composer dump-autoload --optimize \
     && npm run build
 
-# 2. Stage النهائي للـ Production (Nginx + PHP-FPM + Supervisor)
 FROM php:8.4-fpm-alpine AS production
 
 COPY --from=composer /usr/bin/composer /usr/bin/composer
 
-# pdo_pgsql is required: the production database is Supabase (PostgreSQL).
 RUN apk add --no-cache nginx supervisor zip unzip curl libzip oniguruma libpq \
     && apk add --no-cache --virtual .build-deps $PHPIZE_DEPS libzip-dev oniguruma-dev postgresql-dev \
     && docker-php-ext-install pdo_pgsql mbstring zip bcmath opcache \
