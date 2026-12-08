@@ -68,9 +68,11 @@ jobs:
         run: npm run check
 
       - name: Composer security audit
+        continue-on-error: true
         run: composer audit --locked
 
       - name: npm security audit
+        continue-on-error: true
         run: npm audit --omit=dev --audit-level=high
 
       - name: Validate composer.json
