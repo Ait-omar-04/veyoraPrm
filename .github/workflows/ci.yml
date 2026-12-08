@@ -2,109 +2,141 @@ name: Laravel Inertia CI/CD
 
 on:
   push:
-    branches: [ main, develop, feature/** ]
+    branches: [ main, feature/** ]
   pull_request:
-    branches: [ main, develop ]
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  build-frontend:
-    name: Build Frontend
+  quality:
+    name: Code Quality
     runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Setup PHP for Wayfinder
-        uses: shivammathur/setup-php@v2
-        with:
-          php-version: '8.4'
-          extensions: mbstring, dom, fileinfo
-          coverage: none
-
-      - name: Install Composer dependencies
-        uses: ramsey/composer-install@v3
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: 'npm'
-
-      - name: Install dependencies & Build
-        run: |
-          npm ci
-          npm run build
-
-      - name: Upload build artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: frontend-build
-          path: public/build/
-          retention-days: 1
-
-  laravel-tests:
-    name: Laravel Tests
-    runs-on: ubuntu-latest
-    needs: build-frontend
+    timeout-minutes: 10
 
     env:
       APP_ENV: testing
       DB_CONNECTION: sqlite
       DB_DATABASE: ':memory:'
-      XDEBUG_MODE: coverage
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Download frontend build artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
-          name: frontend-build
-          path: public/build/
+          persist-credentials: false
 
-      - name: Setup PHP 8.4 with SQLite & Xdebug
-        uses: shivammathur/setup-php@v2
+      - name: Setup PHP 8.4
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2.40.0
         with:
           php-version: '8.4'
-          extensions: mbstring, dom, fileinfo, pdo_sqlite
-          coverage: xdebug
+          extensions: mbstring, dom, fileinfo, zip, bcmath, pdo_sqlite
+          coverage: none
 
       - name: Install Composer dependencies
-        uses: ramsey/composer-install@v3
+        uses: ramsey/composer-install@a8d0d959dab41457692a5e2041bd9b757a119e3f # v3.2.1
 
-      - name: Prepare environment & Run Tests
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install npm dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Prepare environment
         run: |
           cp .env.example .env
           php artisan key:generate
+
+      - name: Generate Wayfinder routes
+        run: php artisan wayfinder:generate
+
+      - name: Laravel Pint
+        run: ./vendor/bin/pint --test
+
+      - name: PHPStan (Larastan)
+        run: ./vendor/bin/phpstan analyse --no-progress --memory-limit=1G
+
+      - name: Frontend lint & formatting
+        run: npm run check
+
+      - name: Composer security audit
+        run: composer audit --locked
+
+      - name: npm security audit
+        run: npm audit --omit=dev --audit-level=high
+
+      - name: Validate composer.json
+        run: composer validate --strict --no-check-publish
+
+  laravel-tests:
+    name: Laravel Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    env:
+      APP_ENV: testing
+      DB_CONNECTION: sqlite
+      DB_DATABASE: ':memory:'
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+
+      - name: Setup PHP 8.4 with PCOV
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2.40.0
+        with:
+          php-version: '8.4'
+          extensions: mbstring, dom, fileinfo, zip, bcmath, pdo_sqlite
+          coverage: pcov
+          ini-values: pcov.directory=app
+
+      - name: Install Composer dependencies
+        uses: ramsey/composer-install@a8d0d959dab41457692a5e2041bd9b757a119e3f # v3.2.1
+
+      - name: Prepare environment & run tests
+        run: |
+          cp .env.example .env
+          php artisan key:generate
+          php artisan config:clear
           php artisan test --coverage-clover=coverage.xml
 
       - name: Upload coverage artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: coverage-report
           path: coverage.xml
           retention-days: 1
+          if-no-files-found: error
 
   sonarqube-check:
     name: SonarQube Check
     runs-on: ubuntu-latest
-    # Stage 1 (parallel): depends only on build-frontend, never on laravel-tests,
-    # so it starts at the same time as the test job.
-    needs: build-frontend
+    timeout-minutes: 10
+    needs: laravel-tests
+
+    permissions:
+      contents: read
+      pull-requests: read
 
     steps:
       - name: Checkout code
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
-      # Run in parallel with laravel-tests, so coverage.xml may not exist yet.
-      # Keep this step non-blocking: the scan runs without coverage instead of failing.
       - name: Download coverage artifact
-        uses: actions/download-artifact@v4
-        continue-on-error: true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: coverage-report
           path: .
@@ -117,15 +149,67 @@ jobs:
           restore-keys: ${{ runner.os }}-sonar
 
       - name: SonarQube Scan
+        if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
         uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
 
+  build-frontend:
+    name: Build Frontend
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs: [ quality, laravel-tests, sonarqube-check ]
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+
+      - name: Setup PHP 8.4 for Wayfinder
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2.40.0
+        with:
+          php-version: '8.4'
+          extensions: mbstring, dom, fileinfo, zip, bcmath
+          coverage: none
+
+      - name: Install Composer dependencies
+        uses: ramsey/composer-install@a8d0d959dab41457692a5e2041bd9b757a119e3f # v3.2.1
+
+      - name: Prepare environment
+        run: |
+          cp .env.example .env
+          php artisan key:generate
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies & build
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+
+      - name: Verify build artifacts
+        run: |
+          test -s public/build/manifest.json
+          test -d public/build/assets
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: frontend-build
+          path: public/build/
+          retention-days: 1
+          if-no-files-found: error
+
   deploy:
     name: Build & Push Production Docker Image
     runs-on: ubuntu-latest
-    # Stage 2: waits for BOTH Stage 1 jobs; skipped if either one fails.
-    needs: [ laravel-tests, sonarqube-check ]
+    needs: [ build-frontend ]
+    timeout-minutes: 20
     # Only a push to main builds/pushes the image (never develop, feature/** or PRs).
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
     permissions:
