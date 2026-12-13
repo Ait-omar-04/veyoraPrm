@@ -38,14 +38,17 @@ jobs:
           extensions: mbstring, dom, fileinfo, zip, bcmath, pdo_sqlite
           coverage: none
 
-      - name: Install Composer dependencies
-        uses: ramsey/composer-install@a8d0d959dab41457692a5e2041bd9b757a119e3f # v3.2.1
-
       - name: Setup Node.js
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '22'
-          cache: 'npm'
+          cache: npm
+
+      - name: Validate Composer
+        run: composer validate --strict --no-check-publish
+
+      - name: Install Composer dependencies
+        uses: ramsey/composer-install@a8d0d959dab41457692a5e2041bd9b757a119e3f # v3.2.1
 
       - name: Install npm dependencies
         run: npm ci --no-audit --no-fund
@@ -64,8 +67,11 @@ jobs:
       - name: PHPStan (Larastan)
         run: ./vendor/bin/phpstan analyse --no-progress --memory-limit=1G
 
-      - name: Frontend lint & formatting
-        run: npm run check
+      - name: Check formatting
+        run: npx vp check
+
+      - name: Build frontend
+        run: npm run build
 
       - name: Composer security audit
         continue-on-error: true
@@ -74,9 +80,6 @@ jobs:
       - name: npm security audit
         continue-on-error: true
         run: npm audit --omit=dev --audit-level=high
-
-      - name: Validate composer.json
-        run: composer validate --strict --no-check-publish
 
   laravel-tests:
     name: Laravel Tests
@@ -237,7 +240,7 @@ jobs:
           file: ./Dockerfile
           push: true
           tags: |
-            ${{ secrets.DOCKERHUB_USERNAME }}/movein:latest
-            ${{ secrets.DOCKERHUB_USERNAME }}/movein:${{ github.sha }}
+            ${{ secrets.DOCKERHUB_USERNAME }}/veyora:latest
+            ${{ secrets.DOCKERHUB_USERNAME }}/veyora:${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
